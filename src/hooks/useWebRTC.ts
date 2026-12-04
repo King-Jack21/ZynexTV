@@ -24,7 +24,7 @@ const RTC_CONFIG: RTCConfiguration = {
 
 const MATCH_POLL_MS = 2000;
 const SIGNAL_POLL_MS = 1500;
-const CONNECT_TIMEOUT_MS = 15000; // 15 detik batas toleransi nyangkut
+const CONNECT_TIMEOUT_MS = 15000;
 
 async function postJSON(url: string, body: unknown) {
   const res = await fetch(url, {
@@ -54,6 +54,9 @@ export function useWebRTC(userId?: string) {
   const userIdRef = useRef<string | undefined>(userId);
   const startedRef = useRef(false);
 
+  // Ref buat nyimpen fungsi next (karena next manggil pollSignal & pollSignal manggil next)
+  const nextRef = useRef<(() => Promise<void>) | null>(null);
+
   userIdRef.current = userId;
 
   const clearTimers = useCallback(() => {
@@ -82,28 +85,6 @@ export function useWebRTC(userId?: string) {
     if (!uid) return;
     await postJSON("/api/match", { userId: uid });
   }, []);
-
-  const next = useCallback(async () => {
-    clearTimers();
-    await callCleanup(roomRef.current, userIdRef.current);
-    closePeer();
-
-    roomRef.current = null;
-    roleRef.current = null;
-    setRemoteStream(null);
-    setRoomId(null);
-    setRole(null);
-    setStatus("searching");
-    
-    await joinQueue();
-    if (matchTimerRef.current) clearInterval(matchTimerRef.current);
-    // searchForPeer dipanggil lewat pollMatch, jadi kita set timer & langsung poll
-    matchTimerRef.current = setInterval(() => void pollMatchRef.current?.(), MATCH_POLL_MS);
-    await pollMatchRef.current?.();
-  }, [clearTimers, callCleanup, closePeer, joinQueue]);
-
-  // Ref buat nyimpen fungsi pollMatch biar bisa dipanggil di dalem next (circular dependency)
-  const pollMatchRef = useRef<(() => Promise<void>) | null>(null);
 
   const createPeer = useCallback((stream: MediaStream) => {
     const pc = new RTCPeerConnection(RTC_CONFIG);
@@ -138,10 +119,9 @@ export function useWebRTC(userId?: string) {
       const res = await fetch(`/api/signal?roomId=${encodeURIComponent(rid)}&role=${r}`);
       const data: SignalPayload = await res.json();
 
-      // Kalo API bilang "dead" (timeout/ghost), paksa skip
       if (data.dead) {
         console.warn("Room dead, skipping...");
-        void next();
+        if (nextRef.current) void nextRef.current();
         return;
       }
 
@@ -160,7 +140,7 @@ export function useWebRTC(userId?: string) {
         try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch {}
       }
     } catch {}
-  }, [next]);
+  }, []);
 
   const beginSignaling = useCallback(
     async (rid: string, r: ChatRole) => {
@@ -179,16 +159,15 @@ export function useWebRTC(userId?: string) {
         if (pcRef.current) void pollSignal(pcRef.current, rid, r);
       }, SIGNAL_POLL_MS);
 
-      // Set timeout anti-nyangkut 15 detik
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       timeoutRef.current = setTimeout(() => {
         if (pcRef.current && pcRef.current.connectionState !== "connected") {
           console.warn("Timeout handshake, skipping...");
-          void next();
+          if (nextRef.current) void nextRef.current();
         }
       }, CONNECT_TIMEOUT_MS);
     },
-    [createPeer, pollSignal, next],
+    [createPeer, pollSignal],
   );
 
   const pollMatch = useCallback(async () => {
@@ -211,8 +190,26 @@ export function useWebRTC(userId?: string) {
     } catch {}
   }, [beginSignaling]);
 
-  // Simpen ke ref biar bisa dipanggil sama 'next' dan 'start'
-  pollMatchRef.current = pollMatch;
+  const next = useCallback(async () => {
+    clearTimers();
+    await callCleanup(roomRef.current, userIdRef.current);
+    closePeer();
+
+    roomRef.current = null;
+    roleRef.current = null;
+    setRemoteStream(null);
+    setRoomId(null);
+    setRole(null);
+    setStatus("searching");
+    
+    await joinQueue();
+    if (matchTimerRef.current) clearInterval(matchTimerRef.current);
+    matchTimerRef.current = setInterval(() => void pollMatch(), MATCH_POLL_MS);
+    await pollMatch();
+  }, [clearTimers, callCleanup, closePeer, joinQueue, pollMatch]);
+
+  // Daftarin next ke ref biar bisa diakses sama pollSignal
+  nextRef.current = next;
 
   const start = useCallback(async () => {
     if (startedRef.current) return;
@@ -234,9 +231,9 @@ export function useWebRTC(userId?: string) {
 
     await joinQueue();
     if (matchTimerRef.current) clearInterval(matchTimerRef.current);
-    matchTimerRef.current = setInterval(() => void pollMatchRef.current?.(), MATCH_POLL_MS);
-    await pollMatchRef.current?.();
-  }, [joinQueue]);
+    matchTimerRef.current = setInterval(() => void pollMatch(), MATCH_POLL_MS);
+    await pollMatch();
+  }, [joinQueue, pollMatch]);
 
   const disconnect = useCallback(async () => {
     clearTimers();
@@ -285,4 +282,4 @@ export function useWebRTC(userId?: string) {
   }, [clearTimers, closePeer]);
 
   return { status, error, localStream, remoteStream, roomId, role, start, stop, disconnect, next, clearError };
-    }
+          }
