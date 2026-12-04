@@ -101,11 +101,11 @@ export function useWebRTC(userId?: string) {
   const joinQueue = useCallback(async () => {
     const uid = userIdRef.current;
     if (!uid) {
-      console.error("Gagal masuk antrean: userId kosong!");
+      alert("HP INI GAGAL: userId kosong! (Session bermasalah)");
       return;
     }
     const res = await postJSON("/api/match", { userId: uid });
-    console.log("Response dari API Match:", res); // <-- LOG BUAT DEBUG
+    console.log("Response dari API Match:", res); 
   }, []);
 
   const processIceCandidates = async (pc: RTCPeerConnection, candidates: RTCIceCandidateInit[]) => {
@@ -150,7 +150,8 @@ export function useWebRTC(userId?: string) {
       const res = await fetch(`/api/signal?roomId=${encodeURIComponent(rid)}&role=${r}`);
       const data: SignalPayload = await res.json();
 
-      if (data.dead) {
+      // KALAU SERVER BILANG ROOM UDAH MATI ATAU GA ADA, LANGSUNG NEXT
+      if (data.dead || (!data.offer && !data.answer && r === "user2")) {
         if (nextRef.current) void nextRef.current();
         return;
       }
