@@ -251,6 +251,21 @@ export function useWebRTC(userId?: string) {
     matchTimerRef.current = setInterval(() => void pollMatch(), MATCH_POLL_MS);
   }, [callCleanup, clearMatchTimer, clearSignalTimer, closePeer, joinQueue, pollMatch]);
 
+  /** DISCONNECT: Drop peer & queue, but KEEP local camera/mic running. */
+  const disconnect = useCallback(async () => {
+    clearSignalTimer();
+    clearMatchTimer();
+    await callCleanup(roomRef.current, userIdRef.current);
+    closePeer();
+
+    roomRef.current = null;
+    roleRef.current = null;
+    setRemoteStream(null);
+    setRoomId(null);
+    setRole(null);
+    setStatus("idle");
+  }, [callCleanup, clearMatchTimer, clearSignalTimer, closePeer]);
+
   /** STOP: tear everything down, release the camera, back to the start screen. */
   const stop = useCallback(async () => {
     clearSignalTimer();
@@ -297,7 +312,8 @@ export function useWebRTC(userId?: string) {
     role,
     start,
     stop,
+    disconnect, // <--- Export disconnect
     next,
     clearError,
   };
-}
+      }
