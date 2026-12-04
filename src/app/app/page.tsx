@@ -172,7 +172,12 @@ export default function AppPage() {
 
       </div>
 
-      {hasStarted && (
+      {/* 
+        LOGIKA: 
+        Jika chatOpen == true, tombol control disembunyikan (!chatOpen).
+        Ini biar input chat di HP nggak ketutupan.
+      */}
+      {hasStarted && !chatOpen && (
         <div className="shrink-0 z-50">
           <Controls
             status={rtc.status}
@@ -195,4 +200,4 @@ export default function AppPage() {
       />
     </div>
   );
-        }
+      }
