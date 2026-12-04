@@ -10,74 +10,50 @@ function makeRoomId() {
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as { userId?: string };
-    if (!body.userId) {
-      return NextResponse.json({ error: "userId required" }, { status: 400 });
-    }
-    
-    // Bersihin sisa antrean user ini (kalo dia double click atau nyangkut)
+    if (!body.userId) return NextResponse.json({ error: "userId required" }, { status: 400 });
+
+    // Bersihin dulu kalo user ini nyangkut di antrean
     await redisQueue.lrem(QUEUE_KEY, 0, body.userId);
-    
-    // Masukin ke antrean (LPUSH biar yang terakhir masuk dapet duluan)
     await redisQueue.lpush(QUEUE_KEY, body.userId);
     
-    return NextResponse.json({ ok: true, queued: true });
-  } catch (err) {
-    return NextResponse.json({ error: "match queue failed" }, { status: 500 });
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ error: "queue failed" }, { status: 500 });
   }
 }
 
 export async function GET(req: NextRequest) {
   const userId = req.nextUrl.searchParams.get("userId");
-  if (!userId) {
-    return NextResponse.json({ error: "userId required" }, { status: 400 });
-  }
+  if (!userId) return NextResponse.json({ error: "userId required" }, { status: 400 });
 
-  // 1. Cek apakah user ini udah dapet jatah match dari user lain
-  const pending = await redisQueue.get(`match:${userId}`);
-  if (pending) {
+  // 1. Cek kalau user ini udah dapet jatah room dari user lain
+  const pendingRaw = await redisQueue.get<string>(`match:${userId}`);
+  if (pendingRaw) {
     await redisQueue.del(`match:${userId}`);
-    return NextResponse.json(pending);
+    return NextResponse.json(JSON.parse(pendingRaw));
   }
 
-  // 2. Coba bentuk pasangan baru
+  // 2. Bentuk pasangan baru
   const len = await redisQueue.llen(QUEUE_KEY);
   if (len >= 2) {
-    // Ambil 2 user dari antrean (RPOP = FIFO, yang paling lama nunggu dapet duluan)
     const user1 = await redisQueue.rpop<string>(QUEUE_KEY);
     const user2 = await redisQueue.rpop<string>(QUEUE_KEY);
 
-    // Pastiin user1 dan user2 bukan orang yang sama (kalo user double click)
     if (user1 && user2 && user1 !== user2) {
       const roomId = makeRoomId();
-      const now = Date.now();
+      
+      await redisQueue.hset(`room:${roomId}:meta`, { user1, user2, status: "active" });
+      
+      // Simpan match buat user 1 dan user 2
+      await redisQueue.set(`match:${user1}`, JSON.stringify({ roomId, role: "user1", peerId: user2 }));
+      await redisQueue.set(`match:${user2}`, JSON.stringify({ roomId, role: "user2", peerId: user1 }));
 
-      await redisQueue.hset(`room:${roomId}:meta`, {
-        user1,
-        user2,
-        createdAt: now,
-        status: "active",
-      });
-      await redisQueue.set(`user:${user1}:room`, roomId);
-      await redisQueue.set(`user:${user2}:room`, roomId);
-
-      // Simpen match untuk KEDUA user
-      await redisQueue.set(`match:${user1}`, JSON.stringify({
-        roomId,
-        role: "user1",
-        peerId: user2,
-      }));
-      await redisQueue.set(`match:${user2}`, JSON.stringify({
-        roomId,
-        role: "user2",
-        peerId: user1,
-      }));
-
-      return NextResponse.json({ waiting: true, paired: true });
-    } else if (user1 === user2 && user2) {
-      // Kalo ternyata sama, masukin balik 1 aja
-      await redisQueue.lpush(QUEUE_KEY, user2);
+      // Karena user1 (yang nge-poll saat ini) harus dapet langsung,
+      // kita balikin data room user1, dan hapus pendingnya.
+      await redisQueue.del(`match:${user1}`);
+      return NextResponse.json({ roomId, role: "user1", peerId: user2 });
     }
   }
 
   return NextResponse.json({ waiting: true });
-                          }
+}
