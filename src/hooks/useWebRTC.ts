@@ -22,6 +22,21 @@ const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
+    {
+      urls: "turn:global.relay.metered.ca:80",
+      username: "44133cdea375511a159c865b",
+      credential: "azS3A+3giBYA61UM",
+    },
+    {
+      urls: "turn:global.relay.metered.ca:443",
+      username: "44133cdea375511a159c865b",
+      credential: "azS3A+3giBYA61UM",
+    },
+    {
+      urls: "turn:global.relay.metered.ca:443?transport=tcp",
+      username: "44133cdea375511a159c865b",
+      credential: "azS3A+3giBYA61UM",
+    },
   ],
 };
 
@@ -108,18 +123,17 @@ export function useWebRTC(userId?: string) {
     pc.ontrack = (event) => {
       const [remote] = event.streams;
       if (remote) {
-        console.log("REMOTE TRACK RECEIVED!");
         setRemoteStream(remote);
       }
     };
 
     pc.onconnectionstatechange = () => {
-      console.log("CONNECTION STATE:", pc.connectionState);
       if (pc.connectionState === "connected") {
         setStatus("connected");
         if (timeoutRef.current) clearTimeout(timeoutRef.current);
       } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-        setStatus("connecting");
+        console.log("WebRTC Failed/Disconnected, forcing next...");
+        if (nextRef.current) void nextRef.current();
       }
     };
 
@@ -133,14 +147,11 @@ export function useWebRTC(userId?: string) {
       const data: SignalPayload = await res.json();
 
       if (data.dead) {
-        console.log("Room dead, next...");
         if (nextRef.current) void nextRef.current();
         return;
       }
 
-      // USER 2: Nangkep Offer, bikin Answer
       if (data.offer && r === "user2" && !pc.remoteDescription) {
-        console.log("Got Offer, creating Answer...");
         await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
@@ -152,9 +163,7 @@ export function useWebRTC(userId?: string) {
         }
       }
 
-      // USER 1: Nangkep Answer
       if (data.answer && r === "user1" && !pc.remoteDescription) {
-        console.log("Got Answer, setting remote desc...");
         await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
         
         if (iceBufferRef.current.length > 0) {
@@ -163,7 +172,6 @@ export function useWebRTC(userId?: string) {
         }
       }
 
-      // Handle ICE
       if (data.ice.length > 0) {
         if (pc.remoteDescription) {
           await processIceCandidates(pc, data.ice);
@@ -183,7 +191,6 @@ export function useWebRTC(userId?: string) {
 
       const pc = createPeer(stream);
       if (r === "user1") {
-        console.log("I am user1, creating Offer...");
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         await postJSON("/api/signal", { roomId: rid, role: r, type: "offer", data: offer });
@@ -197,7 +204,6 @@ export function useWebRTC(userId?: string) {
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       timeoutRef.current = setTimeout(() => {
         if (pcRef.current && pcRef.current.connectionState !== "connected") {
-          console.log("Timeout handshake, next...");
           if (nextRef.current) void nextRef.current();
         }
       }, CONNECT_TIMEOUT_MS);
@@ -214,24 +220,14 @@ export function useWebRTC(userId?: string) {
       const data = (await res.json()) as MatchPayload & { waiting?: boolean };
 
       if (data.roomId) {
-        console.log("MATCH FOUND!", data);
-        
-        // KUNCI PERBAIKAN: Hentikan timer pencarian DULUAN sebelum ngapa-ngapain
-        if (matchTimerRef.current) { 
-          clearInterval(matchTimerRef.current); 
-          matchTimerRef.current = null; 
-        }
-
+        if (matchTimerRef.current) { clearInterval(matchTimerRef.current); matchTimerRef.current = null; }
         roomRef.current = data.roomId;
         roleRef.current = data.role;
         setRoomId(data.roomId);
         setRole(data.role);
-        setStatus("connecting"); // Ubah UI jadi Menghubungkan
-        
-        // Baru mulai signaling
+        setStatus("connecting");
         await beginSignaling(data.roomId, data.role);
       } else {
-        // Kalo masih waiting, pastiin timer tetep jalan
         if (!matchTimerRef.current) {
           matchTimerRef.current = setInterval(() => void pollMatch(), MATCH_POLL_MS);
         }
