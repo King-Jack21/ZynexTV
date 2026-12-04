@@ -101,13 +101,10 @@ export function useWebRTC(userId?: string) {
   const joinQueue = useCallback(async () => {
     const uid = userIdRef.current;
     if (!uid) {
-      alert("GAGAL MASUK ANTREAN: userId kosong! (Session Google bermasalah)");
+      console.warn("Gagal masuk antrean: userId kosong!");
       return;
     }
-    
-    const res = await postJSON("/api/match", { userId: uid });
-    
-    alert("BERHASIL KIRIM KE SERVER!\nID: " + uid + "\nRespon: " + JSON.stringify(res));
+    await postJSON("/api/match", { userId: uid });
   }, []);
 
   const processIceCandidates = async (pc: RTCPeerConnection, candidates: RTCIceCandidateInit[]) => {
@@ -334,4 +331,4 @@ export function useWebRTC(userId?: string) {
   }, [clearTimers, closePeer]);
 
   return { status, error, localStream, remoteStream, roomId, role, start, stop, disconnect, next, clearError };
-}
+            }
