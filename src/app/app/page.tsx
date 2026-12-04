@@ -17,7 +17,8 @@ export default function AppPage() {
   const [permissionGranted, setPermissionGranted] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);
 
-  const userId = session?.user?.id;
+  // Ganti ke email biar lebih anti-gagal
+  const userId = session?.user?.email;
   const displayName = session?.user?.name ?? "YOU";
   const rtc = useWebRTC(userId);
 
@@ -36,8 +37,8 @@ export default function AppPage() {
   };
 
   const handleStart = async () => {
-    if (!userId) {
-      alert("ERROR: Session Google lo belum siap. Coba refresh halaman ini dulu.");
+    if (!session?.user?.email) {
+      alert("Tunggu sebentar, sedang memuat sesi Google lo...");
       return;
     }
     setHasStarted(true);
@@ -105,15 +106,8 @@ export default function AppPage() {
   return (
     <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-black">
       
-      {/* EFEK GARIS PINGGIR SELANG-SELING (BIRU & KUNING) */}
-      <div className="pointer-events-none absolute inset-0 z-50 border-[6px] border-slopCyan mix-blend-difference" style={{ clipPath: "polygon(0 0, 100% 0, 100% 100%, 0 100%)" }} />
-      <div className="pointer-events-none absolute inset-0 z-40 border-[6px] border-slopYellow" style={{ clipPath: "polygon(100% 0, 0 0, 0 100%, 100% 100%)", borderTop: 'none', borderLeft: 'none' }} />
-      
-      {/* 
-        Lebih rapi pakai box-shadow bertumpuk buat garis pinggir:
-        border 6px cyan, shadow 6px kuning di dalamnya.
-      */}
-      <div className="pointer-events-none absolute inset-0 z-50 border-[6px] border-slopCyan shadow-[inset_0_0_0_6px_#FFDE00]" />
+      {/* GARIS PINGGIR PUTIH (Tebal 3px, overlay di atas video) */}
+      <div className="pointer-events-none absolute inset-0 z-50 border-[3px] border-white/60" />
 
       <div className="relative flex flex-1 flex-col md:flex-row overflow-hidden">
         
@@ -209,4 +203,4 @@ export default function AppPage() {
       />
     </div>
   );
-}
+            }
