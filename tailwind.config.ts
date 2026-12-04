@@ -21,7 +21,6 @@ const config: Config = {
         "hard-sm": "4px 4px 0px 0px rgba(0,0,0,1)",
         hard: "6px 6px 0px 0px rgba(0,0,0,1)",
         "hard-lg": "10px 10px 0px 0px rgba(0,0,0,1)",
-        "hard-none": "0px 0px 0px 0px rgba(0,0,0,1)",
       },
       keyframes: {
         spinHard: {
