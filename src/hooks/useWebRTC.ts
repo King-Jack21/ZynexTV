@@ -18,27 +18,15 @@ interface SignalPayload {
   dead?: boolean;
 }
 
-// Tambahin STUN Google + TURN OpenRelay
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
-    {
-      urls: "turn:openrelay.metered.ca:80",
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
-    {
-      urls: "turn:openrelay.metered.ca:443",
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
   ],
 };
 
 const MATCH_POLL_MS = 2000;
-const SIGNAL_POLL_MS = 1500;
-const CONNECT_TIMEOUT_MS = 20000; // Naikin ke 20 detik biar TURN server punya waktu
+const SIGNAL_POLL_MS = 1000; // Percepat jadi 1 detik biar handshake cepet
 
 async function postJSON(url: string, body: unknown) {
   const res = await fetch(url, {
@@ -68,8 +56,6 @@ export function useWebRTC(userId?: string) {
   const userIdRef = useRef<string | undefined>(userId);
   const startedRef = useRef(false);
   const nextRef = useRef<(() => Promise<void>) | null>(null);
-
-  // BUFFER ICE: Nampung ICE sebelum remoteDescription siap
   const iceBufferRef = useRef<RTCIceCandidateInit[]>([]);
 
   userIdRef.current = userId;
@@ -88,7 +74,7 @@ export function useWebRTC(userId?: string) {
       pcRef.current.close();
       pcRef.current = null;
     }
-    iceBufferRef.current = []; // clear buffer
+    iceBufferRef.current = [];
   }, []);
 
   const callCleanup = useCallback(async (rid: string | null, uid: string | undefined) => {
@@ -102,14 +88,9 @@ export function useWebRTC(userId?: string) {
     await postJSON("/api/match", { userId: uid });
   }, []);
 
-  // Fungsi helper buat nge-flush ICE dari buffer ke PeerConnection
   const processIceCandidates = async (pc: RTCPeerConnection, candidates: RTCIceCandidateInit[]) => {
     for (const cand of candidates) {
-      try {
-        await pc.addIceCandidate(new RTCIceCandidate(cand));
-      } catch (e) {
-        console.warn("ICE add error", e);
-      }
+      try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (e) { console.warn(e); }
     }
   };
 
@@ -151,14 +132,13 @@ export function useWebRTC(userId?: string) {
         return;
       }
 
-      // SETUP SDP
+      // Logika Offer/Answer
       if (data.offer && r === "user2" && !pc.remoteDescription) {
         await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         await postJSON("/api/signal", { roomId: rid, role: r, type: "answer", data: answer });
         
-        // Setelah remoteDesc di-set, masukin ICE yang udah di-buffer
         if (iceBufferRef.current.length > 0) {
           await processIceCandidates(pc, iceBufferRef.current);
           iceBufferRef.current = [];
@@ -167,26 +147,23 @@ export function useWebRTC(userId?: string) {
 
       if (data.answer && r === "user1" && !pc.remoteDescription) {
         await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
-
-        // Setelah remoteDesc di-set, masukin ICE yang udah di-buffer
+        
         if (iceBufferRef.current.length > 0) {
           await processIceCandidates(pc, iceBufferRef.current);
           iceBufferRef.current = [];
         }
       }
 
-      // KALO DAPET ICE BARU
-      for (const candidate of data.ice) {
+      // Handle ICE
+      if (data.ice.length > 0) {
         if (pc.remoteDescription) {
-          // Kalo remoteDesc udah ada, langsung masukin
-          try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch {}
+          await processIceCandidates(pc, data.ice);
         } else {
-          // Kalo belum, taro di buffer dulu
-          iceBufferRef.current.push(candidate);
+          iceBufferRef.current.push(...data.ice);
         }
       }
     } catch (e) {
-      console.error("Signal poll error", e);
+      console.error(e);
     }
   }, []);
 
@@ -207,12 +184,13 @@ export function useWebRTC(userId?: string) {
         if (pcRef.current) void pollSignal(pcRef.current, rid, r);
       }, SIGNAL_POLL_MS);
 
+      // Kasih waktu 30 detik buat handshake
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       timeoutRef.current = setTimeout(() => {
         if (pcRef.current && pcRef.current.connectionState !== "connected") {
           if (nextRef.current) void nextRef.current();
         }
-      }, CONNECT_TIMEOUT_MS);
+      }, 30000);
     },
     [createPeer, pollSignal],
   );
@@ -223,7 +201,7 @@ export function useWebRTC(userId?: string) {
 
     try {
       const res = await fetch(`/api/match?userId=${encodeURIComponent(uid)}`);
-      const data = (await res.json()) as MatchPayload & { waiting?: boolean; paired?: boolean };
+      const data = (await res.json()) as MatchPayload & { waiting?: boolean };
 
       if (data.roomId) {
         if (matchTimerRef.current) clearInterval(matchTimerRef.current);
@@ -328,4 +306,4 @@ export function useWebRTC(userId?: string) {
   }, [clearTimers, closePeer]);
 
   return { status, error, localStream, remoteStream, roomId, role, start, stop, disconnect, next, clearError };
-    }
+            }
