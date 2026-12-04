@@ -12,10 +12,9 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as { userId?: string };
     if (!body.userId) return NextResponse.json({ error: "userId required" }, { status: 400 });
 
-    // Bersihin dulu kalo user ini nyangkut di antrean sebelumnya
+    // Bersihin dulu kalo user ini nyangkut di antrean
     await redisQueue.lrem(QUEUE_KEY, 0, body.userId);
-    
-    // Masukin ke antrean (LPUSH)
+    // Masukin ke antrean
     await redisQueue.lpush(QUEUE_KEY, body.userId);
     
     return NextResponse.json({ ok: true });
@@ -28,46 +27,51 @@ export async function GET(req: NextRequest) {
   const userId = req.nextUrl.searchParams.get("userId");
   if (!userId) return NextResponse.json({ error: "userId required" }, { status: 400 });
 
-  // 1. CEK TIKET: Apakah sistem udah narik user ini barengan sama orang lain?
-  const ticketRaw = await redisQueue.get<string>(`ticket:${userId}`);
-  if (ticketRaw) {
-    // Kalo udah dapet tiket, hapus tiketnya dari Redis (biar ga dikasih 2x)
+  // 1. Cek apakah user ini udah punya tiket room
+  const existingTicket = await redisQueue.get<string>(`ticket:${userId}`);
+  if (existingTicket) {
+    // Hapus tiketnya dari Redis (biar ga bisa diambil 2x)
     await redisQueue.del(`ticket:${userId}`);
-    // Pastiin dia udah ga ada di antrean
+    // Pastiin dia ga nyangkut di antrean
     await redisQueue.lrem(QUEUE_KEY, 0, userId);
-    return NextResponse.json(JSON.parse(ticketRaw));
+    return NextResponse.json(JSON.parse(existingTicket));
   }
 
-  // 2. SISTEM NARIK 2 ORANG: Cek apakah ada minimal 2 orang di antrean
+  // 2. Kalo belum punya tiket, coba tarik 2 orang dari antrean
   const len = await redisQueue.llen(QUEUE_KEY);
-  
   if (len >= 2) {
-    // Ambil 2 orang dari antrean (RPOP = orang yang nunggu paling lama)
     const user1 = await redisQueue.rpop<string>(QUEUE_KEY);
     const user2 = await redisQueue.rpop<string>(QUEUE_KEY);
 
     if (user1 && user2 && user1 !== user2) {
       const roomId = makeRoomId();
-      
-      // Simpen info room (opsional buat logging)
-      await redisQueue.hset(`room:${roomId}:meta`, { user1, user2, status: "active" });
-      
-      // Bikin tiket buat KEDUA user, simpen di Redis
-      // Ini yang bikin mereka ditarik barengan
-      await redisQueue.set(`ticket:${user1}`, JSON.stringify({ roomId, role: "user1", peerId: user2 }));
-      await redisQueue.set(`ticket:${user2}`, JSON.stringify({ roomId, role: "user2", peerId: user1 }));
+      const t1 = JSON.stringify({ roomId, role: "user1", peerId: user2 });
+      const t2 = JSON.stringify({ roomId, role: "user2", peerId: user1 });
 
-      // KARENA user1 (yang nge-poll saat ini) udah dapet tiket,
-      // kita hapus tiket user1 dan langsung balikin ke dia.
-      await redisQueue.del(`ticket:${user1}`);
-      return NextResponse.json({ roomId, role: "user1", peerId: user2 });
+      // Simpan tiket buat dua-duanya di Redis
+      await redisQueue.set(`ticket:${user1}`, t1);
+      await redisQueue.set(`ticket:${user2}`, t2);
+
+      // Siapa yang nge-hit GET ini, kita kasih tiketnya langsung.
+      // Kalo dia user1, balikin t1. Kalo user2, balikin t2.
+      if (userId === user1) {
+        await redisQueue.del(`ticket:${user1}`);
+        return NextResponse.json(JSON.parse(t1));
+      } else if (userId === user2) {
+        await redisQueue.del(`ticket:${user2}`);
+        return NextResponse.json(JSON.parse(t2));
+      } else {
+        // Kalo ternyata userId yang nge-hit bukan bagian dari 2 orang ini
+        // (misal ada 3 orang antre), balikin tiketnya ke Redis
+        // dan return waiting.
+        return NextResponse.json({ waiting: true });
+      }
     } else {
-      // Kalo ternyata gagal (misal user1 === user2), balikin ke antrean
+      // Kalo user1 === user2, balikin ke antrean
       if (user1) await redisQueue.rpush(QUEUE_KEY, user1);
       if (user2) await redisQueue.rpush(QUEUE_KEY, user2);
     }
   }
 
-  // 3. Kalo antrean kosong atau belum ada 2 orang, suruh nunggu
   return NextResponse.json({ waiting: true });
-  }
+        }
