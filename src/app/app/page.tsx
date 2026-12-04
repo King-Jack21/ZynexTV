@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useWebRTC } from "@/hooks/useWebRTC";
@@ -15,8 +15,6 @@ export default function AppPage() {
   const [chatOpen, setChatOpen] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [permissionGranted, setPermissionGranted] = useState(false);
-  
-  // State untuk kontrol UI
   const [hasStarted, setHasStarted] = useState(false);
 
   const userId = session?.user?.id;
@@ -27,12 +25,9 @@ export default function AppPage() {
     if (status === "unauthenticated") router.replace("/login");
   }, [status, router]);
 
-  // Minta izin kamera & mic manual sebelum masuk UI utama
   const requestPermissions = async () => {
     try {
-      // Request awal untuk memicu popup browser
       const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      // Langsung matikan stream ini, karena nanti diurus sama useWebRTC
       stream.getTracks().forEach((t) => t.stop());
       setPermissionGranted(true);
     } catch {
@@ -65,16 +60,16 @@ export default function AppPage() {
 
   if (status === "loading") {
     return (
-      <div className="flex h-screen items-center justify-center bg-slopCyan">
+      <div className="flex h-[100dvh] items-center justify-center bg-slopCyan">
         <div className="h-10 w-10 animate-spin-hard border-4 border-black border-t-slopYellow" />
       </div>
     );
   }
 
-  // 1. TAMPILAN WELCOME BORDER (Sebelum izin kamera)
+  // 1. TAMPILAN WELCOME BORDER
   if (!permissionGranted) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slopCyan p-4">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-slopCyan p-4">
         <div className="w-full max-w-lg border-4 border-black bg-white p-6 shadow-hard-lg md:p-10">
           <h1 className="text-3xl font-bold uppercase leading-tight md:text-4xl">
             Welcome to <span className="bg-slopYellow px-2">ZynexTV</span>
@@ -83,7 +78,6 @@ export default function AppPage() {
             Sebelum mulai, ZynexTV butuh akses ke <b>Kamera</b> dan <b>Mikrofon</b> lo. 
             Data video dan suara 100% peer-to-peer, nggak ada yang direkam.
           </p>
-
           <div className="mt-6 border-4 border-black bg-slopOff p-4">
             <p className="font-mono text-xs font-bold uppercase mb-2">// Izin Diperlukan:</p>
             <ul className="font-mono text-sm space-y-1">
@@ -91,7 +85,6 @@ export default function AppPage() {
               <li>✓ Mikrofon (Audio)</li>
             </ul>
           </div>
-
           <Button
             onClick={requestPermissions}
             color="lime"
@@ -104,18 +97,23 @@ export default function AppPage() {
     );
   }
 
-  // 2. TAMPILAN HALAMAN VIDEO (Setelah izin)
+  // 2. TAMPILAN HALAMAN VIDEO
   return (
-    <div className="flex h-screen flex-col bg-black overflow-hidden">
-      {/* AREA 2 LAYAR VIDEO (Tumpuk atas-bawah) */}
-      <div className="relative flex-1 flex flex-col">
+    // h-[100dvh] memastikan layout pas di layar HP, gak kepotong address bar
+    <div className="flex h-[100dvh] flex-col bg-black overflow-hidden relative">
+      
+      {/* 
+        AREA VIDEO 
+        Di Desktop: flex-row (kiri-kanan)
+        Di Mobile: flex-col (atas-bawah)
+      */}
+      <div className="relative flex flex-1 flex-col md:flex-row overflow-hidden">
         
-        {/* LAYAR ATAS: LAWAN BICARA */}
+        {/* LAYAR ATAS / KIRI: LAWAN BICARA */}
         <div 
-          className="relative flex-1 bg-gray-900 border-b-4 border-black overflow-hidden flex flex-col items-center justify-center"
+          className="relative flex-1 bg-gray-900 overflow-hidden flex flex-col items-center justify-center border-b-4 md:border-b-0 md:border-r-4 border-black"
           {...(rtc.status === "connected" ? swipe : {})}
         >
-          {/* Video Remote */}
           {rtc.remoteStream ? (
             <video
               autoPlay
@@ -124,11 +122,11 @@ export default function AppPage() {
               className="h-full w-full object-cover"
             />
           ) : (
-            <div className="text-center p-6 text-white/50">
+            <div className="text-center p-6 text-white/50 w-full h-full flex flex-col items-center justify-center">
               {rtc.status === "searching" && (
                 <div className="flex flex-col items-center gap-4">
                   <div className="h-12 w-12 animate-spin-hard border-4 border-slopYellow border-t-black" />
-                  <p className="font-mono text-sm font-bold uppercase tracking-widest">Mencari Lawan...</p>
+                  <p className="font-mono text-sm font-bold uppercase tracking-widest text-white">Mencari Lawan...</p>
                 </div>
               )}
               {rtc.status === "idle" && !hasStarted && (
@@ -142,7 +140,6 @@ export default function AppPage() {
             </div>
           )}
 
-          {/* Label Atas */}
           {rtc.remoteStream && (
             <div className="absolute top-2 left-2 border-2 border-black bg-slopPink px-2 py-1 font-mono text-xs font-bold uppercase text-black">
               Stranger
@@ -150,8 +147,8 @@ export default function AppPage() {
           )}
         </div>
 
-        {/* LAYAR BAWAH: KAMERA KITA */}
-        <div className="relative flex-1 bg-black overflow-hidden border-b-4 border-black">
+        {/* LAYAR BAWAH / KANAN: KAMERA KITA */}
+        <div className="relative flex-1 bg-black overflow-hidden md:border-l-0 border-black">
           {rtc.localStream ? (
             <video
               autoPlay
@@ -170,7 +167,6 @@ export default function AppPage() {
             Kamu
           </div>
           
-          {/* Overlay Loading kalo lagi connecting */}
           {rtc.status === "connecting" && (
             <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
               <p className="border-2 border-black bg-slopYellow px-4 py-2 font-mono text-sm font-bold uppercase text-black animate-bounce-hard">
@@ -184,18 +180,19 @@ export default function AppPage() {
 
       {/* 3. CONTROL BAR (Bawah) */}
       {hasStarted && (
-        <Controls
-          status={rtc.status}
-          micMuted={micMuted}
-          chatOpen={chatOpen}
-          onNext={() => void rtc.next()}
-          onStop={() => void handleStop()}
-          onToggleMic={toggleMic}
-          onToggleChat={() => setChatOpen((v) => !v)}
-        />
+        <div className="shrink-0 z-50">
+          <Controls
+            status={rtc.status}
+            micMuted={micMuted}
+            chatOpen={chatOpen}
+            onNext={() => void rtc.next()}
+            onStop={() => void handleStop()}
+            onToggleMic={toggleMic}
+            onToggleChat={() => setChatOpen((v) => !v)}
+          />
+        </div>
       )}
 
-      {/* Chat Panel */}
       <ChatBox
         roomId={rtc.roomId}
         userId={userId}
