@@ -22,25 +22,50 @@ export default function Controls({
   onToggleMic,
   onToggleChat,
 }: ControlsProps) {
-  const canAct = status === "connected" || status === "connecting" || status === "searching";
+  // Tombol Next cuma aktif kalau udah connected (biar nggak nge-skip pas masih loading)
+  const canNext = status === "connected";
+  const canStop = status !== "idle";
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2 p-3">
-      <p className="hidden font-mono text-[10px] font-bold uppercase tracking-widest text-white drop-shadow-[2px_2px_0_black] sm:block">
-        Drag the video left to skip · swipe left on mobile
-      </p>
-      <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 border-4 border-black bg-white/95 p-2 shadow-hard">
-        <Button color="pink" onClick={onNext} disabled={!canAct} className="px-4 py-2 text-sm">
-          ⇠ Next
+    <div className="z-30 w-full border-t-4 border-black bg-white p-3 pb-safe">
+      <div className="mx-auto flex max-w-md items-center justify-between gap-2">
+        <Button 
+          color="pink" 
+          onClick={onNext} 
+          disabled={!canNext} 
+          className="flex-1 flex-col gap-1 px-2 py-2 text-xs"
+        >
+          <span className="text-xl">⇠</span>
+          <span>Next</span>
         </Button>
-        <Button color="black" onClick={onStop} disabled={!canAct} className="px-4 py-2 text-sm">
-          ■ Stop
+        
+        <Button 
+          color="black" 
+          onClick={onStop} 
+          disabled={!canStop} 
+          className="flex-1 flex-col gap-1 px-2 py-2 text-xs"
+        >
+          <span className="text-xl">■</span>
+          <span>Stop</span>
         </Button>
-        <Button color="cyan" onClick={onToggleMic} disabled={!canAct} className="px-4 py-2 text-sm">
-          {micMuted ? "Mic: Off" : "Mic: On"}
+        
+        <Button 
+          color="cyan" 
+          onClick={onToggleMic} 
+          disabled={!canStop} 
+          className="flex-1 flex-col gap-1 px-2 py-2 text-xs"
+        >
+          <span className="text-xl">{micMuted ? "🔇" : "🎤"}</span>
+          <span>{micMuted ? "Unmute" : "Mute"}</span>
         </Button>
-        <Button color="lime" onClick={onToggleChat} className="px-4 py-2 text-sm">
-          {chatOpen ? "Hide Chat" : "Chat"}
+        
+        <Button 
+          color="lime" 
+          onClick={onToggleChat} 
+          className="flex-1 flex-col gap-1 px-2 py-2 text-xs"
+        >
+          <span className="text-xl">💬</span>
+          <span>Chat</span>
         </Button>
       </div>
     </div>
