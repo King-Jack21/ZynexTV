@@ -17,8 +17,8 @@ export default function AppPage() {
   const [permissionGranted, setPermissionGranted] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);
 
-  // Ganti ke email biar lebih anti-gagal
-  const userId = session?.user?.email;
+  // FIX TYPESCRIPT: tambahin || undefined biar tipenya sesuai
+  const userId = session?.user?.email || undefined;
   const displayName = session?.user?.name ?? "YOU";
   const rtc = useWebRTC(userId);
 
@@ -203,4 +203,4 @@ export default function AppPage() {
       />
     </div>
   );
-            }
+        }
