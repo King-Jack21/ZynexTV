@@ -18,8 +18,27 @@ interface SignalPayload {
   dead?: boolean;
 }
 
+// PERBAIKAN 1: Tambahin TURN server buat nembus NAT ketat
 const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    {
+      urls: "turn:openrelay.metered.ca:80",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+    {
+      urls: "turn:openrelay.metered.ca:443",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+    {
+      urls: "turn:openrelay.metered.ca:443?transport=tcp",
+      username: "openrelayproject",
+      credential: "openrelayproject",
+    },
+  ],
 };
 
 const MATCH_POLL_MS = 2000;
@@ -53,8 +72,6 @@ export function useWebRTC(userId?: string) {
   const roleRef = useRef<ChatRole | null>(null);
   const userIdRef = useRef<string | undefined>(userId);
   const startedRef = useRef(false);
-
-  // Ref buat nyimpen fungsi next (karena next manggil pollSignal & pollSignal manggil next)
   const nextRef = useRef<(() => Promise<void>) | null>(null);
 
   userIdRef.current = userId;
@@ -120,26 +137,31 @@ export function useWebRTC(userId?: string) {
       const data: SignalPayload = await res.json();
 
       if (data.dead) {
-        console.warn("Room dead, skipping...");
         if (nextRef.current) void nextRef.current();
         return;
       }
 
-      if (r === "user2" && data.offer && !pc.remoteDescription) {
+      // PERBAIKAN 2: Urutan pengecekan SDP dijadiin satu blok biar aman
+      if (data.offer && r === "user2" && !pc.remoteDescription) {
         await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         await postJSON("/api/signal", { roomId: rid, role: r, type: "answer", data: answer });
       }
 
-      if (r === "user1" && data.answer && !pc.remoteDescription) {
+      if (data.answer && r === "user1" && !pc.remoteDescription) {
         await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
       }
 
+      // Masukin ICE candidate
       for (const candidate of data.ice) {
-        try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch {}
+        try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch (e) {
+          console.warn("Failed to add ICE candidate", e);
+        }
       }
-    } catch {}
+    } catch (e) {
+      console.error("Signal poll error", e);
+    }
   }, []);
 
   const beginSignaling = useCallback(
@@ -162,7 +184,6 @@ export function useWebRTC(userId?: string) {
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       timeoutRef.current = setTimeout(() => {
         if (pcRef.current && pcRef.current.connectionState !== "connected") {
-          console.warn("Timeout handshake, skipping...");
           if (nextRef.current) void nextRef.current();
         }
       }, CONNECT_TIMEOUT_MS);
@@ -208,7 +229,6 @@ export function useWebRTC(userId?: string) {
     await pollMatch();
   }, [clearTimers, callCleanup, closePeer, joinQueue, pollMatch]);
 
-  // Daftarin next ke ref biar bisa diakses sama pollSignal
   nextRef.current = next;
 
   const start = useCallback(async () => {
@@ -282,4 +302,4 @@ export function useWebRTC(userId?: string) {
   }, [clearTimers, closePeer]);
 
   return { status, error, localStream, remoteStream, roomId, role, start, stop, disconnect, next, clearError };
-          }
+        }
