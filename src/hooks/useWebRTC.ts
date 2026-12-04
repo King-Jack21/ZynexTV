@@ -100,8 +100,12 @@ export function useWebRTC(userId?: string) {
 
   const joinQueue = useCallback(async () => {
     const uid = userIdRef.current;
-    if (!uid) return;
-    await postJSON("/api/match", { userId: uid });
+    if (!uid) {
+      console.error("Gagal masuk antrean: userId kosong!");
+      return;
+    }
+    const res = await postJSON("/api/match", { userId: uid });
+    console.log("Response dari API Match:", res); // <-- LOG BUAT DEBUG
   }, []);
 
   const processIceCandidates = async (pc: RTCPeerConnection, candidates: RTCIceCandidateInit[]) => {
