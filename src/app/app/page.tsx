@@ -41,8 +41,8 @@ export default function AppPage() {
   };
 
   const handleStop = async () => {
-    await rtc.stop();
-    setHasStarted(false);
+    await rtc.disconnect(); 
+    setHasStarted(false); 
   };
 
   const toggleMic = () => {
@@ -99,14 +99,8 @@ export default function AppPage() {
 
   // 2. TAMPILAN HALAMAN VIDEO
   return (
-    // h-[100dvh] memastikan layout pas di layar HP, gak kepotong address bar
     <div className="flex h-[100dvh] flex-col bg-black overflow-hidden relative">
       
-      {/* 
-        AREA VIDEO 
-        Di Desktop: flex-row (kiri-kanan)
-        Di Mobile: flex-col (atas-bawah)
-      */}
       <div className="relative flex flex-1 flex-col md:flex-row overflow-hidden">
         
         {/* LAYAR ATAS / KIRI: LAWAN BICARA */}
@@ -178,7 +172,6 @@ export default function AppPage() {
 
       </div>
 
-      {/* 3. CONTROL BAR (Bawah) */}
       {hasStarted && (
         <div className="shrink-0 z-50">
           <Controls
@@ -202,4 +195,4 @@ export default function AppPage() {
       />
     </div>
   );
-}
+        }
