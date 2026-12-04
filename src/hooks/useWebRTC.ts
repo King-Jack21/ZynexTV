@@ -26,7 +26,8 @@ const RTC_CONFIG: RTCConfiguration = {
 };
 
 const MATCH_POLL_MS = 2000;
-const SIGNAL_POLL_MS = 1000; // Percepat jadi 1 detik biar handshake cepet
+const SIGNAL_POLL_MS = 1500;
+const CONNECT_TIMEOUT_MS = 20000; 
 
 async function postJSON(url: string, body: unknown) {
   const res = await fetch(url, {
@@ -90,7 +91,7 @@ export function useWebRTC(userId?: string) {
 
   const processIceCandidates = async (pc: RTCPeerConnection, candidates: RTCIceCandidateInit[]) => {
     for (const cand of candidates) {
-      try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (e) { console.warn(e); }
+      try { await pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (e) { console.warn("ICE Error:", e); }
     }
   };
 
@@ -106,10 +107,14 @@ export function useWebRTC(userId?: string) {
 
     pc.ontrack = (event) => {
       const [remote] = event.streams;
-      if (remote) setRemoteStream(remote);
+      if (remote) {
+        console.log("REMOTE TRACK RECEIVED!");
+        setRemoteStream(remote);
+      }
     };
 
     pc.onconnectionstatechange = () => {
+      console.log("CONNECTION STATE:", pc.connectionState);
       if (pc.connectionState === "connected") {
         setStatus("connected");
         if (timeoutRef.current) clearTimeout(timeoutRef.current);
@@ -128,12 +133,14 @@ export function useWebRTC(userId?: string) {
       const data: SignalPayload = await res.json();
 
       if (data.dead) {
+        console.log("Room dead, next...");
         if (nextRef.current) void nextRef.current();
         return;
       }
 
-      // Logika Offer/Answer
+      // USER 2: Nangkep Offer, bikin Answer
       if (data.offer && r === "user2" && !pc.remoteDescription) {
+        console.log("Got Offer, creating Answer...");
         await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
@@ -145,7 +152,9 @@ export function useWebRTC(userId?: string) {
         }
       }
 
+      // USER 1: Nangkep Answer
       if (data.answer && r === "user1" && !pc.remoteDescription) {
+        console.log("Got Answer, setting remote desc...");
         await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
         
         if (iceBufferRef.current.length > 0) {
@@ -163,7 +172,7 @@ export function useWebRTC(userId?: string) {
         }
       }
     } catch (e) {
-      console.error(e);
+      console.error("Signal Error:", e);
     }
   }, []);
 
@@ -174,6 +183,7 @@ export function useWebRTC(userId?: string) {
 
       const pc = createPeer(stream);
       if (r === "user1") {
+        console.log("I am user1, creating Offer...");
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         await postJSON("/api/signal", { roomId: rid, role: r, type: "offer", data: offer });
@@ -184,13 +194,13 @@ export function useWebRTC(userId?: string) {
         if (pcRef.current) void pollSignal(pcRef.current, rid, r);
       }, SIGNAL_POLL_MS);
 
-      // Kasih waktu 30 detik buat handshake
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       timeoutRef.current = setTimeout(() => {
         if (pcRef.current && pcRef.current.connectionState !== "connected") {
+          console.log("Timeout handshake, next...");
           if (nextRef.current) void nextRef.current();
         }
-      }, 30000);
+      }, CONNECT_TIMEOUT_MS);
     },
     [createPeer, pollSignal],
   );
@@ -203,7 +213,9 @@ export function useWebRTC(userId?: string) {
       const res = await fetch(`/api/match?userId=${encodeURIComponent(uid)}`);
       const data = (await res.json()) as MatchPayload & { waiting?: boolean };
 
+      // Kalo dapet tiket room
       if (data.roomId) {
+        console.log("MATCH FOUND!", data);
         if (matchTimerRef.current) clearInterval(matchTimerRef.current);
         roomRef.current = data.roomId;
         roleRef.current = data.role;
@@ -211,8 +223,13 @@ export function useWebRTC(userId?: string) {
         setRole(data.role);
         setStatus("connecting");
         await beginSignaling(data.roomId, data.role);
+      } else {
+        // Biar keliatan di console kalo masih nunggu
+        console.log("Waiting in queue...");
       }
-    } catch {}
+    } catch (e) {
+      console.error("Poll error:", e);
+    }
   }, [beginSignaling]);
 
   const next = useCallback(async () => {
@@ -306,4 +323,4 @@ export function useWebRTC(userId?: string) {
   }, [clearTimers, closePeer]);
 
   return { status, error, localStream, remoteStream, roomId, role, start, stop, disconnect, next, clearError };
-            }
+}
