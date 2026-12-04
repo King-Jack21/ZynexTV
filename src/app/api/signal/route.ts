@@ -17,14 +17,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "roomId, role and type required" }, { status: 400 });
     }
 
-    // Simpen heartbeat: kalau dalam 15 detik nggak ada aktivitas, room dianggap mati
-    await redisQueue.set(`room:${roomId}:hb`, "1", { ex: 15 });
+    // Simpen heartbeat (tanda room hidup)
+    await redisQueue.set(`room:${roomId}:hb`, "1", { ex: 20 });
 
     if (type === "offer") {
       await redisQueue.set(`sig:${roomId}:offer`, JSON.stringify(data));
     } else if (type === "answer") {
       await redisQueue.set(`sig:${roomId}:answer`, JSON.stringify(data));
     } else if (type === "ice") {
+      // Simpen ICE per role pengirim
       await redisQueue.lpush(`sig:${roomId}:ice_${role}`, JSON.stringify(data));
     }
 
@@ -42,7 +43,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ offer: null, answer: null, ice: [] });
   }
 
-  // CEK HEARTBEAT: Kalau room udah mati (timeout), kasih tau client buat skip
   const isAlive = await redisQueue.get(`room:${roomId}:hb`);
   if (!isAlive) {
     return NextResponse.json({ offer: null, answer: null, ice: [], dead: true });
@@ -53,6 +53,7 @@ export async function GET(req: NextRequest) {
   const [offerRaw, answerRaw, iceRaw] = await Promise.all([
     role === "user2" ? redisQueue.get<string>(`sig:${roomId}:offer`) : Promise.resolve(null),
     role === "user1" ? redisQueue.get<string>(`sig:${roomId}:answer`) : Promise.resolve(null),
+    // Ambil semua ICE dari lawan
     redisQueue.lrange<string>(`sig:${roomId}:ice_${peer}`, 0, -1),
   ]);
 
@@ -61,6 +62,7 @@ export async function GET(req: NextRequest) {
   }).filter(Boolean);
 
   if (iceRaw && iceRaw.length > 0) {
+    // Hapus ICE yang udah diambil biar nggak dobel
     await redisQueue.del(`sig:${roomId}:ice_${peer}`);
   }
 
