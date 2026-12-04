@@ -18,7 +18,7 @@ interface SignalPayload {
   dead?: boolean;
 }
 
-// PERBAIKAN 1: Tambahin TURN server buat nembus NAT ketat
+// Tambahin STUN Google + TURN OpenRelay
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
@@ -33,17 +33,12 @@ const RTC_CONFIG: RTCConfiguration = {
       username: "openrelayproject",
       credential: "openrelayproject",
     },
-    {
-      urls: "turn:openrelay.metered.ca:443?transport=tcp",
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
   ],
 };
 
 const MATCH_POLL_MS = 2000;
 const SIGNAL_POLL_MS = 1500;
-const CONNECT_TIMEOUT_MS = 15000;
+const CONNECT_TIMEOUT_MS = 20000; // Naikin ke 20 detik biar TURN server punya waktu
 
 async function postJSON(url: string, body: unknown) {
   const res = await fetch(url, {
@@ -74,6 +69,9 @@ export function useWebRTC(userId?: string) {
   const startedRef = useRef(false);
   const nextRef = useRef<(() => Promise<void>) | null>(null);
 
+  // BUFFER ICE: Nampung ICE sebelum remoteDescription siap
+  const iceBufferRef = useRef<RTCIceCandidateInit[]>([]);
+
   userIdRef.current = userId;
 
   const clearTimers = useCallback(() => {
@@ -90,6 +88,7 @@ export function useWebRTC(userId?: string) {
       pcRef.current.close();
       pcRef.current = null;
     }
+    iceBufferRef.current = []; // clear buffer
   }, []);
 
   const callCleanup = useCallback(async (rid: string | null, uid: string | undefined) => {
@@ -102,6 +101,17 @@ export function useWebRTC(userId?: string) {
     if (!uid) return;
     await postJSON("/api/match", { userId: uid });
   }, []);
+
+  // Fungsi helper buat nge-flush ICE dari buffer ke PeerConnection
+  const processIceCandidates = async (pc: RTCPeerConnection, candidates: RTCIceCandidateInit[]) => {
+    for (const cand of candidates) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(cand));
+      } catch (e) {
+        console.warn("ICE add error", e);
+      }
+    }
+  };
 
   const createPeer = useCallback((stream: MediaStream) => {
     const pc = new RTCPeerConnection(RTC_CONFIG);
@@ -141,22 +151,38 @@ export function useWebRTC(userId?: string) {
         return;
       }
 
-      // PERBAIKAN 2: Urutan pengecekan SDP dijadiin satu blok biar aman
+      // SETUP SDP
       if (data.offer && r === "user2" && !pc.remoteDescription) {
         await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         await postJSON("/api/signal", { roomId: rid, role: r, type: "answer", data: answer });
+        
+        // Setelah remoteDesc di-set, masukin ICE yang udah di-buffer
+        if (iceBufferRef.current.length > 0) {
+          await processIceCandidates(pc, iceBufferRef.current);
+          iceBufferRef.current = [];
+        }
       }
 
       if (data.answer && r === "user1" && !pc.remoteDescription) {
         await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+
+        // Setelah remoteDesc di-set, masukin ICE yang udah di-buffer
+        if (iceBufferRef.current.length > 0) {
+          await processIceCandidates(pc, iceBufferRef.current);
+          iceBufferRef.current = [];
+        }
       }
 
-      // Masukin ICE candidate
+      // KALO DAPET ICE BARU
       for (const candidate of data.ice) {
-        try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch (e) {
-          console.warn("Failed to add ICE candidate", e);
+        if (pc.remoteDescription) {
+          // Kalo remoteDesc udah ada, langsung masukin
+          try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch {}
+        } else {
+          // Kalo belum, taro di buffer dulu
+          iceBufferRef.current.push(candidate);
         }
       }
     } catch (e) {
@@ -302,4 +328,4 @@ export function useWebRTC(userId?: string) {
   }, [clearTimers, closePeer]);
 
   return { status, error, localStream, remoteStream, roomId, role, start, stop, disconnect, next, clearError };
-        }
+    }
