@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useWebRTC } from "@/hooks/useWebRTC";
 import { useSwipeLeft } from "@/hooks/useSwipe";
-import VideoPane from "@/components/chat/VideoPane";
 import ChatBox from "@/components/chat/ChatBox";
 import Controls from "@/components/chat/Controls";
 import Button from "@/components/ui/Button";
@@ -15,21 +14,41 @@ export default function AppPage() {
   const router = useRouter();
   const [chatOpen, setChatOpen] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
+  const [permissionGranted, setPermissionGranted] = useState(false);
+  
+  // State untuk kontrol UI
+  const [hasStarted, setHasStarted] = useState(false);
 
   const userId = session?.user?.id;
   const displayName = session?.user?.name ?? "YOU";
   const rtc = useWebRTC(userId);
 
-  // Swipe / drag left on the remote video = NEXT.
-  const swipe = useSwipeLeft(() => {
-    if (rtc.status === "connected" || rtc.status === "connecting") {
-      void rtc.next();
-    }
-  });
-
   useEffect(() => {
     if (status === "unauthenticated") router.replace("/login");
   }, [status, router]);
+
+  // Minta izin kamera & mic manual sebelum masuk UI utama
+  const requestPermissions = async () => {
+    try {
+      // Request awal untuk memicu popup browser
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      // Langsung matikan stream ini, karena nanti diurus sama useWebRTC
+      stream.getTracks().forEach((t) => t.stop());
+      setPermissionGranted(true);
+    } catch {
+      alert("KAMERA/MIKROFON DITOLAK. TOLONG IZINKAN DI SETTING BROWSER LO.");
+    }
+  };
+
+  const handleStart = async () => {
+    setHasStarted(true);
+    await rtc.start();
+  };
+
+  const handleStop = async () => {
+    await rtc.stop();
+    setHasStarted(false);
+  };
 
   const toggleMic = () => {
     const track = rtc.localStream?.getAudioTracks()[0];
@@ -37,6 +56,12 @@ export default function AppPage() {
     track.enabled = !track.enabled;
     setMicMuted(!track.enabled);
   };
+
+  const swipe = useSwipeLeft(() => {
+    if (rtc.status === "connected" || rtc.status === "connecting") {
+      void rtc.next();
+    }
+  });
 
   if (status === "loading") {
     return (
@@ -46,50 +71,131 @@ export default function AppPage() {
     );
   }
 
-  const inCall =
-    rtc.status === "connected" || rtc.status === "connecting" || rtc.status === "searching";
+  // 1. TAMPILAN WELCOME BORDER (Sebelum izin kamera)
+  if (!permissionGranted) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slopCyan p-4">
+        <div className="w-full max-w-lg border-4 border-black bg-white p-6 shadow-hard-lg md:p-10">
+          <h1 className="text-3xl font-bold uppercase leading-tight md:text-4xl">
+            Welcome to <span className="bg-slopYellow px-2">ZynexTV</span>
+          </h1>
+          <p className="mt-4 font-mono text-sm leading-relaxed text-black/80">
+            Sebelum mulai, ZynexTV butuh akses ke <b>Kamera</b> dan <b>Mikrofon</b> lo. 
+            Data video dan suara 100% peer-to-peer, nggak ada yang direkam.
+          </p>
 
+          <div className="mt-6 border-4 border-black bg-slopOff p-4">
+            <p className="font-mono text-xs font-bold uppercase mb-2">// Izin Diperlukan:</p>
+            <ul className="font-mono text-sm space-y-1">
+              <li>✓ Kamera (Video)</li>
+              <li>✓ Mikrofon (Audio)</li>
+            </ul>
+          </div>
+
+          <Button
+            onClick={requestPermissions}
+            color="lime"
+            className="mt-8 w-full py-4 text-xl"
+          >
+            Izinkan & Lanjutkan
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  // 2. TAMPILAN HALAMAN VIDEO (Setelah izin)
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-black lg:flex-row">
-      <div className="relative flex-1 overflow-hidden">
-        {inCall && (
-          <VideoPane
-            remoteStream={rtc.remoteStream}
-            localStream={rtc.localStream}
-            swipeHandlers={swipe}
-            active={rtc.status === "connected"}
-          />
-        )}
+    <div className="flex h-screen flex-col bg-black overflow-hidden">
+      {/* AREA 2 LAYAR VIDEO (Tumpuk atas-bawah) */}
+      <div className="relative flex-1 flex flex-col">
+        
+        {/* LAYAR ATAS: LAWAN BICARA */}
+        <div 
+          className="relative flex-1 bg-gray-900 border-b-4 border-black overflow-hidden flex flex-col items-center justify-center"
+          {...(rtc.status === "connected" ? swipe : {})}
+        >
+          {/* Video Remote */}
+          {rtc.remoteStream ? (
+            <video
+              autoPlay
+              playsInline
+              ref={(el) => { if (el) el.srcObject = rtc.remoteStream; }}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="text-center p-6 text-white/50">
+              {rtc.status === "searching" && (
+                <div className="flex flex-col items-center gap-4">
+                  <div className="h-12 w-12 animate-spin-hard border-4 border-slopYellow border-t-black" />
+                  <p className="font-mono text-sm font-bold uppercase tracking-widest">Mencari Lawan...</p>
+                </div>
+              )}
+              {rtc.status === "idle" && !hasStarted && (
+                <div className="flex flex-col items-center gap-6">
+                  <p className="font-mono text-lg font-bold uppercase text-white">Siap Untuk Ngobrol?</p>
+                  <Button onClick={handleStart} color="lime" className="px-12 py-5 text-2xl">
+                    ▶ MULAI CARI
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
 
-        {rtc.status === "idle" && (
-          <StartScreen name={displayName} onStart={() => void rtc.start()} />
-        )}
+          {/* Label Atas */}
+          {rtc.remoteStream && (
+            <div className="absolute top-2 left-2 border-2 border-black bg-slopPink px-2 py-1 font-mono text-xs font-bold uppercase text-black">
+              Stranger
+            </div>
+          )}
+        </div>
 
-        {(rtc.status === "searching" || rtc.status === "connecting") && (
-          <SearchingOverlay onStop={() => void rtc.stop()} />
-        )}
+        {/* LAYAR BAWAH: KAMERA KITA */}
+        <div className="relative flex-1 bg-black overflow-hidden border-b-4 border-black">
+          {rtc.localStream ? (
+            <video
+              autoPlay
+              playsInline
+              muted
+              ref={(el) => { if (el) el.srcObject = rtc.localStream; }}
+              className="h-full w-full object-cover -scale-x-100"
+            />
+          ) : (
+            <div className="flex h-full items-center justify-center text-white/30 font-mono text-sm uppercase">
+              Kamera Mati
+            </div>
+          )}
+          
+          <div className="absolute top-2 left-2 border-2 border-black bg-slopCyan px-2 py-1 font-mono text-xs font-bold uppercase text-black">
+            Kamu
+          </div>
+          
+          {/* Overlay Loading kalo lagi connecting */}
+          {rtc.status === "connecting" && (
+            <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
+              <p className="border-2 border-black bg-slopYellow px-4 py-2 font-mono text-sm font-bold uppercase text-black animate-bounce-hard">
+                Menghubungkan...
+              </p>
+            </div>
+          )}
+        </div>
 
-        {rtc.error && (
-          <ErrorToast
-            message={rtc.error}
-            onDismiss={rtc.clearError}
-            onRetry={() => void rtc.start()}
-          />
-        )}
-
-        {inCall && (
-          <Controls
-            status={rtc.status}
-            micMuted={micMuted}
-            chatOpen={chatOpen}
-            onNext={() => void rtc.next()}
-            onStop={() => void rtc.stop()}
-            onToggleMic={toggleMic}
-            onToggleChat={() => setChatOpen((v) => !v)}
-          />
-        )}
       </div>
 
+      {/* 3. CONTROL BAR (Bawah) */}
+      {hasStarted && (
+        <Controls
+          status={rtc.status}
+          micMuted={micMuted}
+          chatOpen={chatOpen}
+          onNext={() => void rtc.next()}
+          onStop={() => void handleStop()}
+          onToggleMic={toggleMic}
+          onToggleChat={() => setChatOpen((v) => !v)}
+        />
+      )}
+
+      {/* Chat Panel */}
       <ChatBox
         roomId={rtc.roomId}
         userId={userId}
@@ -97,72 +203,6 @@ export default function AppPage() {
         open={chatOpen}
         onClose={() => setChatOpen(false)}
       />
-    </div>
-  );
-}
-
-function StartScreen({ name, onStart }: { name: string; onStart: () => void }) {
-  return (
-    <div className="flex h-full flex-col items-center justify-center bg-slopOff px-6">
-      <div className="w-full max-w-lg border-4 border-black bg-white p-8 text-center shadow-hard-lg">
-        <p className="mb-2 font-mono text-xs font-bold uppercase">// Ready, {name}?</p>
-        <h1 className="text-4xl font-bold uppercase leading-tight sm:text-5xl">
-          Press <span className="bg-slopYellow px-2">Start</span>
-        </h1>
-        <p className="mt-4 font-mono text-sm leading-relaxed">
-          Your camera and microphone will be requested. You will enter the queue and
-          be paired with the next available stranger.
-        </p>
-
-        <Button color="lime" onClick={onStart} className="mt-8 w-full py-5 text-2xl">
-          ▶ Start
-        </Button>
-
-        <div className="mt-6 grid grid-cols-3 gap-2 font-mono text-[10px] font-bold uppercase">
-          <span className="border-2 border-black bg-slopCyan px-1 py-2">Cam On</span>
-          <span className="border-2 border-black bg-slopPink px-1 py-2">Swipe = Skip</span>
-          <span className="border-2 border-black bg-slopYellow px-1 py-2">Be Nice</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function SearchingOverlay({ onStop }: { onStop: () => void }) {
-  return (
-    <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-5 bg-black/80 px-6">
-      <div className="h-14 w-14 animate-spin-hard border-4 border-slopYellow border-t-black" />
-      <p className="text-center font-grotesk text-xl font-bold uppercase text-white sm:text-2xl">
-        Searching for stranger…
-      </p>
-      <p className="font-mono text-xs uppercase text-white/60">Hold tight. Next human incoming.</p>
-      <Button color="black" onClick={onStop} className="mt-2 border-white">
-        ■ Stop Searching
-      </Button>
-    </div>
-  );
-}
-
-function ErrorToast({
-  message,
-  onDismiss,
-  onRetry,
-}: {
-  message: string;
-  onDismiss: () => void;
-  onRetry: () => void;
-}) {
-  return (
-    <div className="absolute inset-x-4 top-4 z-40 border-4 border-black bg-slopPink p-4 shadow-hard">
-      <p className="font-grotesk text-base font-bold uppercase">{message}</p>
-      <div className="mt-3 flex gap-2">
-        <Button color="yellow" onClick={onRetry} className="px-4 py-2 text-xs">
-          Retry
-        </Button>
-        <Button color="white" onClick={onDismiss} className="px-4 py-2 text-xs">
-          Dismiss
-        </Button>
-      </div>
     </div>
   );
 }
