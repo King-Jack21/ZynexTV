@@ -36,6 +36,10 @@ export default function AppPage() {
   };
 
   const handleStart = async () => {
+    if (!userId) {
+      alert("ERROR: Session Google lo belum siap. Coba refresh halaman ini dulu.");
+      return;
+    }
     setHasStarted(true);
     await rtc.start();
   };
@@ -99,8 +103,18 @@ export default function AppPage() {
 
   // 2. TAMPILAN HALAMAN VIDEO
   return (
-    <div className="flex h-[100dvh] flex-col bg-black overflow-hidden relative">
+    <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-black">
       
+      {/* EFEK GARIS PINGGIR SELANG-SELING (BIRU & KUNING) */}
+      <div className="pointer-events-none absolute inset-0 z-50 border-[6px] border-slopCyan mix-blend-difference" style={{ clipPath: "polygon(0 0, 100% 0, 100% 100%, 0 100%)" }} />
+      <div className="pointer-events-none absolute inset-0 z-40 border-[6px] border-slopYellow" style={{ clipPath: "polygon(100% 0, 0 0, 0 100%, 100% 100%)", borderTop: 'none', borderLeft: 'none' }} />
+      
+      {/* 
+        Lebih rapi pakai box-shadow bertumpuk buat garis pinggir:
+        border 6px cyan, shadow 6px kuning di dalamnya.
+      */}
+      <div className="pointer-events-none absolute inset-0 z-50 border-[6px] border-slopCyan shadow-[inset_0_0_0_6px_#FFDE00]" />
+
       <div className="relative flex flex-1 flex-col md:flex-row overflow-hidden">
         
         {/* LAYAR ATAS / KIRI: LAWAN BICARA */}
@@ -135,7 +149,7 @@ export default function AppPage() {
           )}
 
           {rtc.remoteStream && (
-            <div className="absolute top-2 left-2 border-2 border-black bg-slopPink px-2 py-1 font-mono text-xs font-bold uppercase text-black">
+            <div className="absolute top-2 left-2 border-2 border-black bg-slopPink px-2 py-1 font-mono text-xs font-bold uppercase text-black z-10">
               Stranger
             </div>
           )}
@@ -157,12 +171,12 @@ export default function AppPage() {
             </div>
           )}
           
-          <div className="absolute top-2 left-2 border-2 border-black bg-slopCyan px-2 py-1 font-mono text-xs font-bold uppercase text-black">
+          <div className="absolute top-2 left-2 border-2 border-black bg-slopCyan px-2 py-1 font-mono text-xs font-bold uppercase text-black z-10">
             Kamu
           </div>
           
           {rtc.status === "connecting" && (
-            <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
+            <div className="absolute inset-0 bg-black/50 flex items-center justify-center z-10">
               <p className="border-2 border-black bg-slopYellow px-4 py-2 font-mono text-sm font-bold uppercase text-black animate-bounce-hard">
                 Menghubungkan...
               </p>
@@ -172,13 +186,8 @@ export default function AppPage() {
 
       </div>
 
-      {/* 
-        LOGIKA: 
-        Jika chatOpen == true, tombol control disembunyikan (!chatOpen).
-        Ini biar input chat di HP nggak ketutupan.
-      */}
       {hasStarted && !chatOpen && (
-        <div className="shrink-0 z-50">
+        <div className="shrink-0 z-50 relative">
           <Controls
             status={rtc.status}
             micMuted={micMuted}
@@ -200,4 +209,4 @@ export default function AppPage() {
       />
     </div>
   );
-      }
+}
