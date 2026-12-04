@@ -27,7 +27,7 @@ const RTC_CONFIG: RTCConfiguration = {
 
 const MATCH_POLL_MS = 2000;
 const SIGNAL_POLL_MS = 1500;
-const CONNECT_TIMEOUT_MS = 20000; 
+const CONNECT_TIMEOUT_MS = 20000;
 
 async function postJSON(url: string, body: unknown) {
   const res = await fetch(url, {
@@ -213,19 +213,28 @@ export function useWebRTC(userId?: string) {
       const res = await fetch(`/api/match?userId=${encodeURIComponent(uid)}`);
       const data = (await res.json()) as MatchPayload & { waiting?: boolean };
 
-      // Kalo dapet tiket room
       if (data.roomId) {
         console.log("MATCH FOUND!", data);
-        if (matchTimerRef.current) clearInterval(matchTimerRef.current);
+        
+        // KUNCI PERBAIKAN: Hentikan timer pencarian DULUAN sebelum ngapa-ngapain
+        if (matchTimerRef.current) { 
+          clearInterval(matchTimerRef.current); 
+          matchTimerRef.current = null; 
+        }
+
         roomRef.current = data.roomId;
         roleRef.current = data.role;
         setRoomId(data.roomId);
         setRole(data.role);
-        setStatus("connecting");
+        setStatus("connecting"); // Ubah UI jadi Menghubungkan
+        
+        // Baru mulai signaling
         await beginSignaling(data.roomId, data.role);
       } else {
-        // Biar keliatan di console kalo masih nunggu
-        console.log("Waiting in queue...");
+        // Kalo masih waiting, pastiin timer tetep jalan
+        if (!matchTimerRef.current) {
+          matchTimerRef.current = setInterval(() => void pollMatch(), MATCH_POLL_MS);
+        }
       }
     } catch (e) {
       console.error("Poll error:", e);
