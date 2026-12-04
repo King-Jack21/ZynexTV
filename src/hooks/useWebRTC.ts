@@ -3,12 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type ChatRole = "user1" | "user2";
-export type ConnStatus =
-  | "idle"
-  | "searching"
-  | "connecting"
-  | "connected"
-  | "error";
+export type ConnStatus = "idle" | "searching" | "connecting" | "connected" | "error";
 
 interface MatchPayload {
   roomId: string;
@@ -50,6 +45,8 @@ export function useWebRTC(userId?: string) {
   const localStreamRef = useRef<MediaStream | null>(null);
   const matchTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const signalTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null); // Timeout anti-nyangkut
+  
   const roomRef = useRef<string | null>(null);
   const roleRef = useRef<ChatRole | null>(null);
   const userIdRef = useRef<string | undefined>(userId);
@@ -57,18 +54,10 @@ export function useWebRTC(userId?: string) {
 
   userIdRef.current = userId;
 
-  const clearMatchTimer = useCallback(() => {
-    if (matchTimerRef.current) {
-      clearInterval(matchTimerRef.current);
-      matchTimerRef.current = null;
-    }
-  }, []);
-
-  const clearSignalTimer = useCallback(() => {
-    if (signalTimerRef.current) {
-      clearInterval(signalTimerRef.current);
-      signalTimerRef.current = null;
-    }
+  const clearTimers = useCallback(() => {
+    if (matchTimerRef.current) { clearInterval(matchTimerRef.current); matchTimerRef.current = null; }
+    if (signalTimerRef.current) { clearInterval(signalTimerRef.current); signalTimerRef.current = null; }
+    if (timeoutRef.current) { clearTimeout(timeoutRef.current); timeoutRef.current = null; }
   }, []);
 
   const closePeer = useCallback(() => {
@@ -83,26 +72,16 @@ export function useWebRTC(userId?: string) {
 
   const callCleanup = useCallback(async (rid: string | null, uid: string | undefined) => {
     if (!rid || !uid) return;
-    try {
-      await postJSON("/api/cleanup", { roomId: rid, userId: uid });
-    } catch {
-      /* best effort */
-    }
+    try { await postJSON("/api/cleanup", { roomId: rid, userId: uid }); } catch {}
   }, []);
 
   const createPeer = useCallback((stream: MediaStream) => {
     const pc = new RTCPeerConnection(RTC_CONFIG);
-
     stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
     pc.onicecandidate = (event) => {
       if (event.candidate && roomRef.current && roleRef.current) {
-        void postJSON("/api/signal", {
-          roomId: roomRef.current,
-          role: roleRef.current,
-          type: "ice",
-          data: event.candidate.toJSON(),
-        });
+        void postJSON("/api/signal", { roomId: roomRef.current, role: roleRef.current, type: "ice", data: event.candidate.toJSON() });
       }
     };
 
@@ -114,10 +93,8 @@ export function useWebRTC(userId?: string) {
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "connected") {
         setStatus("connected");
-      } else if (
-        pc.connectionState === "failed" ||
-        pc.connectionState === "disconnected"
-      ) {
+        if (timeoutRef.current) clearTimeout(timeoutRef.current); // Batalin timeout kalo sukses
+      } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
         setStatus("connecting");
       }
     };
@@ -143,15 +120,9 @@ export function useWebRTC(userId?: string) {
       }
 
       for (const candidate of data.ice) {
-        try {
-          await pc.addIceCandidate(new RTCIceCandidate(candidate));
-        } catch {
-          /* candidate arrived too early / after close — ignore */
-        }
+        try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch {}
       }
-    } catch {
-      /* transient network error; retry next tick */
-    }
+    } catch {}
   }, []);
 
   const beginSignaling = useCallback(
@@ -160,20 +131,26 @@ export function useWebRTC(userId?: string) {
       if (!stream) return;
 
       const pc = createPeer(stream);
-
       if (r === "user1") {
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         await postJSON("/api/signal", { roomId: rid, role: r, type: "offer", data: offer });
       }
 
-      clearSignalTimer();
+      if (signalTimerRef.current) clearInterval(signalTimerRef.current);
       signalTimerRef.current = setInterval(() => {
         if (pcRef.current) void pollSignal(pcRef.current, rid, r);
       }, SIGNAL_POLL_MS);
     },
-    [createPeer, pollSignal, clearSignalTimer],
+    [createPeer, pollSignal],
   );
+
+  // Fungsi internal buat masuk antrean
+  const joinQueue = useCallback(async () => {
+    const uid = userIdRef.current;
+    if (!uid) return;
+    await postJSON("/api/match", { userId: uid });
+  }, []);
 
   const pollMatch = useCallback(async () => {
     const uid = userIdRef.current;
@@ -184,7 +161,7 @@ export function useWebRTC(userId?: string) {
       const data = (await res.json()) as MatchPayload & { waiting?: boolean; paired?: boolean };
 
       if (data.roomId) {
-        clearMatchTimer();
+        if (matchTimerRef.current) clearInterval(matchTimerRef.current);
         roomRef.current = data.roomId;
         roleRef.current = data.role;
         setRoomId(data.roomId);
@@ -192,16 +169,25 @@ export function useWebRTC(userId?: string) {
         setStatus("connecting");
         await beginSignaling(data.roomId, data.role);
       }
-    } catch {
-      /* retry next tick */
-    }
-  }, [beginSignaling, clearMatchTimer]);
+    } catch {}
+  }, [beginSignaling]);
 
-  const joinQueue = useCallback(async () => {
-    const uid = userIdRef.current;
-    if (!uid) return;
-    await postJSON("/api/match", { userId: uid });
-  }, []);
+  // Fungsi buat mulai nyari (dipake start & next)
+  const searchForPeer = useCallback(async () => {
+    await joinQueue();
+    if (matchTimerRef.current) clearInterval(matchTimerRef.current);
+    matchTimerRef.current = setInterval(() => void pollMatch(), MATCH_POLL_MS);
+    await pollMatch();
+
+    // TIMEOUT: Kalo 15 detik nyangkut di connecting, skip otomatis
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    timeoutRef.current = setTimeout(() => {
+      if (pcRef.current && pcRef.current.connectionState !== "connected") {
+        console.log("Timeout: skip to next");
+        void next(); // Panggil fungsi next buat skip
+      }
+    }, 15000);
+  }, [joinQueue, pollMatch]);
 
   const start = useCallback(async () => {
     if (startedRef.current) return;
@@ -209,12 +195,9 @@ export function useWebRTC(userId?: string) {
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true,
-      });
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
     } catch {
-      setError("CAMERA BLOCKED. ENABLE IT TO CHAT.");
+      setError("CAMERA/MIC BLOCKED.");
       setStatus("error");
       return;
     }
@@ -223,38 +206,26 @@ export function useWebRTC(userId?: string) {
     localStreamRef.current = stream;
     setLocalStream(stream);
     setStatus("searching");
+    await searchForPeer();
+  }, [searchForPeer]);
 
-    await joinQueue();
-    clearMatchTimer();
-    matchTimerRef.current = setInterval(() => void pollMatch(), MATCH_POLL_MS);
-    await pollMatch();
-  }, [clearMatchTimer, joinQueue, pollMatch]);
-
-  /** NEXT: drop current peer, keep camera, re-enter the queue. */
   const next = useCallback(async () => {
-    const rid = roomRef.current;
-    const uid = userIdRef.current;
-
-    clearSignalTimer();
-    clearMatchTimer();
-    await callCleanup(rid, uid);
+    clearTimers();
+    await callCleanup(roomRef.current, userIdRef.current);
     closePeer();
 
     roomRef.current = null;
     roleRef.current = null;
+    setRemoteStream(null);
     setRoomId(null);
     setRole(null);
-    setRemoteStream(null);
     setStatus("searching");
+    
+    await searchForPeer();
+  }, [clearTimers, callCleanup, closePeer, searchForPeer]);
 
-    await joinQueue();
-    matchTimerRef.current = setInterval(() => void pollMatch(), MATCH_POLL_MS);
-  }, [callCleanup, clearMatchTimer, clearSignalTimer, closePeer, joinQueue, pollMatch]);
-
-  /** DISCONNECT: Drop peer & queue, but KEEP local camera/mic running. */
   const disconnect = useCallback(async () => {
-    clearSignalTimer();
-    clearMatchTimer();
+    clearTimers();
     await callCleanup(roomRef.current, userIdRef.current);
     closePeer();
 
@@ -264,17 +235,15 @@ export function useWebRTC(userId?: string) {
     setRoomId(null);
     setRole(null);
     setStatus("idle");
-  }, [callCleanup, clearMatchTimer, clearSignalTimer, closePeer]);
+  }, [clearTimers, callCleanup, closePeer]);
 
-  /** STOP: tear everything down, release the camera, back to the start screen. */
   const stop = useCallback(async () => {
-    clearSignalTimer();
-    clearMatchTimer();
+    clearTimers();
     await callCleanup(roomRef.current, userIdRef.current);
     closePeer();
 
     if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((track) => track.stop());
+      localStreamRef.current.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
     }
 
@@ -286,34 +255,20 @@ export function useWebRTC(userId?: string) {
     setRoomId(null);
     setRole(null);
     setStatus("idle");
-  }, [callCleanup, clearMatchTimer, clearSignalTimer, closePeer]);
+  }, [clearTimers, callCleanup, closePeer]);
 
   const clearError = useCallback(() => setError(null), []);
 
-  // Tear down on unmount.
   useEffect(() => {
     return () => {
-      clearMatchTimer();
-      clearSignalTimer();
+      clearTimers();
       closePeer();
       if (localStreamRef.current) {
-        localStreamRef.current.getTracks().forEach((track) => track.stop());
+        localStreamRef.current.getTracks().forEach((t) => t.stop());
         localStreamRef.current = null;
       }
     };
-  }, [clearMatchTimer, clearSignalTimer, closePeer]);
+  }, [clearTimers, closePeer]);
 
-  return {
-    status,
-    error,
-    localStream,
-    remoteStream,
-    roomId,
-    role,
-    start,
-    stop,
-    disconnect, // <--- Export disconnect
-    next,
-    clearError,
-  };
-      }
+  return { status, error, localStream, remoteStream, roomId, role, start, stop, disconnect, next, clearError };
+}
