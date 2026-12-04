@@ -1,0 +1,68 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-space-grotesk: "Space Grotesk", system-ui, -apple-system, sans-serif;
+  --font-space-mono: "Space Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  scroll-behavior: auto;
+}
+
+body {
+  background-color: #ffffff;
+  color: #000000;
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer components {
+  .nb-card {
+    @apply border-4 border-black bg-white shadow-hard;
+  }
+  .nb-card-yellow {
+    @apply border-4 border-black bg-slopYellow shadow-hard;
+  }
+  .nb-card-cyan {
+    @apply border-4 border-black bg-slopCyan shadow-hard;
+  }
+  .nb-card-pink {
+    @apply border-4 border-black bg-slopPink shadow-hard;
+  }
+  .nb-card-lime {
+    @apply border-4 border-black bg-slopLime shadow-hard;
+  }
+  .nb-input {
+    @apply w-full border-4 border-black bg-white px-4 py-3 font-mono text-sm text-black placeholder:text-black/40 focus:outline-none focus:shadow-hard-sm;
+  }
+  .nb-chip {
+    @apply inline-block border-2 border-black bg-white px-2 py-1 font-mono text-xs font-bold uppercase;
+  }
+}
+
+/* Hard, blocky scrollbar */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-track {
+  background: #ffffff;
+  border-left: 3px solid #000000;
+}
+::-webkit-scrollbar-thumb {
+  background: #ffde00;
+  border: 3px solid #000000;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #00e5ff;
+}
+
+.no-select {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+video {
+  background: #000000;
+  }
