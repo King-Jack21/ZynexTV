@@ -22,20 +22,23 @@ export default function Controls({
   onToggleMic,
   onToggleChat,
 }: ControlsProps) {
-  // Tombol Next cuma aktif kalau udah connected (biar nggak nge-skip pas masih loading)
   const canNext = status === "connected";
   const canStop = status !== "idle";
 
   return (
-    <div className="z-30 w-full border-t-4 border-black bg-white p-3 pb-safe">
-      <div className="mx-auto flex max-w-md items-center justify-between gap-2">
+    <div className="w-full border-t-4 border-black bg-white p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:p-4">
+      {/* 
+        Pake grid 4 kolom biar rapi. 
+        Gap dikecilin di mobile (gap-1) biar ga meluber.
+      */}
+      <div className="mx-auto grid max-w-sm grid-cols-4 gap-1 md:max-w-md md:gap-2">
         <Button 
           color="pink" 
           onClick={onNext} 
           disabled={!canNext} 
-          className="flex-1 flex-col gap-1 px-2 py-2 text-xs"
+          className="flex-col gap-1 px-0 py-2 text-[9px] md:text-xs"
         >
-          <span className="text-xl">⇠</span>
+          <span className="text-lg md:text-xl">⇠</span>
           <span>Next</span>
         </Button>
         
@@ -43,9 +46,9 @@ export default function Controls({
           color="black" 
           onClick={onStop} 
           disabled={!canStop} 
-          className="flex-1 flex-col gap-1 px-2 py-2 text-xs"
+          className="flex-col gap-1 px-0 py-2 text-[9px] md:text-xs"
         >
-          <span className="text-xl">■</span>
+          <span className="text-lg md:text-xl">■</span>
           <span>Stop</span>
         </Button>
         
@@ -53,21 +56,21 @@ export default function Controls({
           color="cyan" 
           onClick={onToggleMic} 
           disabled={!canStop} 
-          className="flex-1 flex-col gap-1 px-2 py-2 text-xs"
+          className="flex-col gap-1 px-0 py-2 text-[9px] md:text-xs"
         >
-          <span className="text-xl">{micMuted ? "🔇" : "🎤"}</span>
+          <span className="text-lg md:text-xl">{micMuted ? "🔇" : "🎤"}</span>
           <span>{micMuted ? "Unmute" : "Mute"}</span>
         </Button>
         
         <Button 
           color="lime" 
           onClick={onToggleChat} 
-          className="flex-1 flex-col gap-1 px-2 py-2 text-xs"
+          className="flex-col gap-1 px-0 py-2 text-[9px] md:text-xs"
         >
-          <span className="text-xl">💬</span>
+          <span className="text-lg md:text-xl">💬</span>
           <span>Chat</span>
         </Button>
       </div>
     </div>
   );
-}
+          }
