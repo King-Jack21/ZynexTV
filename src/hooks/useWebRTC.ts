@@ -149,11 +149,14 @@ export function useWebRTC(userId?: string) {
       const res = await fetch(`/api/signal?roomId=${encodeURIComponent(rid)}&role=${r}`);
       const data: SignalPayload = await res.json();
 
-      if (data.dead || (!data.offer && !data.answer && r === "user2")) {
+      // KALAU SERVER BILANG ROOM BENERAN MATI (Heartbeat habis), baru skip
+      if (data.dead) {
         if (nextRef.current) void nextRef.current();
         return;
       }
 
+      // JANGAN SKIP kalau offer masih kosong, cukup diem aja nunggu tick berikutnya
+      
       if (data.offer && r === "user2" && !pc.remoteDescription) {
         await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
         const answer = await pc.createAnswer();
@@ -331,4 +334,4 @@ export function useWebRTC(userId?: string) {
   }, [clearTimers, closePeer]);
 
   return { status, error, localStream, remoteStream, roomId, role, start, stop, disconnect, next, clearError };
-            }
+}
